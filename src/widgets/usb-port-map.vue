@@ -169,6 +169,18 @@ const BOX_W   = 60    // port box width — same as Pi port label overlays
 const BOX_H   = 55    // port box height — same as Pi port label overlays
 const BOX_GAP = 5     // gap between port boxes
 
+// Port colours. These mirror devPortColor()/devModeLabel() in sg-control's dashboard.js,
+// which publishes devices/<port>/color and devices/<port>/mode. The published colour wins;
+// these are the fallback for an older sg-control that doesn't send one.
+const COLOR_FSK      = '#7C3AED'   // FSK receiver, 433/434 MHz
+const COLOR_FSK_100  = '#3A3DED'   // FSK at 100 kb/s (DigiBabel on Lotek encoding)
+const COLOR_PPM      = '#0D9488'   // PPM receiver, VHF
+const COLOR_OTHER    = '#6B7280'   // some other connected device
+const COLOR_HUB      = '#111827'   // USB hub
+const COLOR_EMPTY    = '#FFFFFF'   // nothing plugged in
+const MODE_FSK_100   = 'FSK@100kb/s'
+const HEX_RE         = /^#[0-9a-fA-F]{6}$/
+
 // Pixel positions of port label overlays within each 475×194 board image.
 // RPi 3 and 4 have separate images — their Ethernet ports are on opposite sides.
 // Calibrate x/y in browser dev tools; w/h are fixed at 60×55.
@@ -230,6 +242,7 @@ Shows USB ports on the Raspberry Pi and any connected radio dongles, colour-code
 | Colour | Meaning |
 |--------|---------|
 | Purple | FSK receiver (433/434 MHz) |
+| Blue   | FSK receiver at 100 kb/s (DigiBabel on Lotek encoding) |
 | Teal   | PPM receiver (166.380, 150.100, 151.500 MHz) |
 | Grey   | Other connected device |
 | Black  | USB hub |
@@ -254,7 +267,9 @@ export default {
 Bind \`devices\` to the \`devices\` topic, \`portmap\` to \`portmap_file\`,
 and \`model_image\` to \`portmap/refimage\`.
 
-Colours: purple = FSK (433/434 MHz), teal = PPM (VHF), grey = other, black = hub.
+Colours: purple = FSK (433/434 MHz), blue = FSK at 100 kb/s, teal = PPM (VHF),
+grey = other, black = hub. A port's colour comes from \`devices/<port>/color\` when
+sg-control publishes one.
 Empty ports are shown as white with a black border.`,
 
   props: {
@@ -274,10 +289,11 @@ Empty ports are shown as white with a black border.`,
       SVG_W, PI_H, HUB_H, BOX_W, BOX_H, BOX_GAP,
       show_info: false,
       legend: [
-        { color: '#7C3AED', label: 'FSK'          },
-        { color: '#0D9488', label: 'PPM'          },
-        { color: '#6B7280', label: 'Other device' },
-        { color: '#111827', label: 'USB hub'      },
+        { color: COLOR_FSK,     label: 'FSK'          },
+        { color: COLOR_FSK_100, label: 'FSK 100 kb/s' },
+        { color: COLOR_PPM,     label: 'PPM'          },
+        { color: COLOR_OTHER,   label: 'Other device' },
+        { color: COLOR_HUB,     label: 'USB hub'      },
       ],
     }
   },
@@ -343,21 +359,27 @@ Empty ports are shown as white with a black border.`,
     },
 
     portFill(portNum) {
-      if (this.isHubPort(portNum)) return '#111827'
+      if (this.isHubPort(portNum)) return COLOR_HUB
       const dev = this.devices[String(portNum)]
-      if (!dev) return '#FFFFFF'
+      if (!dev) return COLOR_EMPTY
+      // sg-control publishes the authoritative colour per port: it knows things that
+      // can't be inferred from frequency and type here, such as a DigiBabel's encoding.
+      if (HEX_RE.test(dev.color || '')) return dev.color
+      // Fall back to deducing it. Mode first: a 100 kb/s FSK device sits in the same
+      // 434 MHz band as the plain FSK receivers but gets its own colour.
+      if (dev.mode === MODE_FSK_100) return COLOR_FSK_100
       const freq = parseFloat(dev.frequency)
       if (!isNaN(freq) && freq > 0) {
-        if (freq > 430 && freq < 436) return '#7C3AED'
-        if (freq > 140 && freq < 200) return '#0D9488'
-        return '#6B7280'
+        if (freq > 430 && freq < 436) return COLOR_FSK
+        if (freq > 140 && freq < 200) return COLOR_PPM
+        return COLOR_OTHER
       }
       const t = dev.type || ''
       if (t.startsWith('rtlsdr') || t.startsWith('airspy') || t === 'funcubeProPlus')
-        return '#7C3AED'
+        return COLOR_FSK
       if (t === 'funcubePro' || t === 'usbAudio')
-        return '#0D9488'
-      return '#6B7280'
+        return COLOR_PPM
+      return COLOR_OTHER
     },
 
     isErr(portNum) {
