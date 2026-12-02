@@ -169,17 +169,30 @@ const BOX_W   = 60    // port box width — same as Pi port label overlays
 const BOX_H   = 55    // port box height — same as Pi port label overlays
 const BOX_GAP = 5     // gap between port boxes
 
-// Port colours. These mirror devPortColor()/devModeLabel() in sg-control's dashboard.js,
-// which publishes devices/<port>/color and devices/<port>/mode. The published colour wins;
-// these are the fallback for an older sg-control that doesn't send one.
-const COLOR_FSK      = '#7C3AED'   // FSK receiver, 433/434 MHz
-const COLOR_FSK_100  = '#3A3DED'   // FSK at 100 kb/s (DigiBabel on Lotek encoding)
-const COLOR_PPM      = '#0D9488'   // PPM receiver, VHF
+// Port colours. These mirror the COLOR_* block and devPortColor()/devModeLabel() in
+// sg-control's dashboard.js, which publishes devices/<port>/color and devices/<port>/mode.
+// The published colour wins; these are the fallback for an older sg-control that doesn't
+// send one, and they also paint the legend swatches. Keep the hex values in sync with
+// sensorgnome-control/src/dashboard.js.
+const COLOR_FSK_25   = '#7C3AED'   // 434 MHz FSK (CTT-encoding receivers, 25 kb/s)
+const COLOR_FSK_100  = '#C552EF'   // 434 MHz FSK (Lotek-encoding receivers, 100 kb/s)
+const COLOR_FSK_XXX  = '#ef5252'   // 434 MHz FSK, encoding unknown — reserved by dashboard.js,
+                                   // whose devPortColor() does not currently return it
+const COLOR_PPM_166  = '#0D9488'   // 166.380 MHz Lotek PPM
+const COLOR_PPM_150  = '#0d9447'   // 150.100 MHz Lotek PPM
+const COLOR_PPM_151  = '#14940d'   // 151.500 MHz Lotek PPM
+const COLOR_PPM_XXX  = '#6e940d'   // some other PPM frequency
 const COLOR_OTHER    = '#6B7280'   // some other connected device
-const COLOR_HUB      = '#111827'   // USB hub
-const COLOR_EMPTY    = '#FFFFFF'   // nothing plugged in
+const COLOR_HUB      = '#111827'   // USB hub — widget-only, no dashboard.js equivalent
+const COLOR_EMPTY    = '#FFFFFF'   // nothing plugged in — widget-only
 const MODE_FSK_100   = 'FSK@100kb/s'
 const HEX_RE         = /^#[0-9a-fA-F]{6}$/
+
+// Lotek PPM listening frequencies and the 4 kHz low-side offset the receiver tunes to,
+// as in dashboard.js. Each subtraction is exact in IEEE754, so == against a parsed
+// frequency is safe.
+const LOTEK_FREQS    = [ 166.380, 150.100, 151.500 ]
+const LOTEK_OFFSET   = 4e-3
 
 // Pixel positions of port label overlays within each 475×194 board image.
 // RPi 3 and 4 have separate images — their Ethernet ports are on opposite sides.
@@ -241,9 +254,12 @@ Shows USB ports on the Raspberry Pi and any connected radio dongles, colour-code
 
 | Colour | Meaning |
 |--------|---------|
-| Purple | FSK receiver (433/434 MHz) |
-| Blue   | FSK receiver at 100 kb/s (DigiBabel on Lotek encoding) |
-| Teal   | PPM receiver (166.380, 150.100, 151.500 MHz) |
+| Violet | FSK receiver at 25 kb/s, CTT encoding (433/434 MHz) |
+| Magenta | FSK receiver at 100 kb/s, Lotek encoding (DigiBabel) |
+| Teal   | PPM receiver on 166.380 MHz |
+| Green  | PPM receiver on 150.100 MHz |
+| Bright green | PPM receiver on 151.500 MHz |
+| Olive  | PPM receiver on some other frequency |
 | Grey   | Other connected device |
 | Black  | USB hub |
 | White  | Empty port |
@@ -267,9 +283,10 @@ export default {
 Bind \`devices\` to the \`devices\` topic, \`portmap\` to \`portmap_file\`,
 and \`model_image\` to \`portmap/refimage\`.
 
-Colours: purple = FSK (433/434 MHz), blue = FSK at 100 kb/s, teal = PPM (VHF),
-grey = other, black = hub. A port's colour comes from \`devices/<port>/color\` when
-sg-control publishes one.
+Colours: violet = FSK at 25 kb/s (433/434 MHz), magenta = FSK at 100 kb/s, and a
+green shade per Lotek PPM frequency (teal = 166.380, green = 150.100, bright green =
+151.500, olive = other); grey = other device, black = hub. A port's colour comes from
+\`devices/<port>/color\` when sg-control publishes one.
 Empty ports are shown as white with a black border.`,
 
   props: {
@@ -289,9 +306,12 @@ Empty ports are shown as white with a black border.`,
       SVG_W, PI_H, HUB_H, BOX_W, BOX_H, BOX_GAP,
       show_info: false,
       legend: [
-        { color: COLOR_FSK,     label: 'FSK'          },
+        { color: COLOR_FSK_25,  label: 'FSK 25 kb/s'  },
         { color: COLOR_FSK_100, label: 'FSK 100 kb/s' },
-        { color: COLOR_PPM,     label: 'PPM'          },
+        { color: COLOR_PPM_166, label: 'PPM 166.380'  },
+        { color: COLOR_PPM_150, label: 'PPM 150.100'  },
+        { color: COLOR_PPM_151, label: 'PPM 151.500'  },
+        { color: COLOR_PPM_XXX, label: 'PPM other'    },
         { color: COLOR_OTHER,   label: 'Other device' },
         { color: COLOR_HUB,     label: 'USB hub'      },
       ],
@@ -365,20 +385,24 @@ Empty ports are shown as white with a black border.`,
       // sg-control publishes the authoritative colour per port: it knows things that
       // can't be inferred from frequency and type here, such as a DigiBabel's encoding.
       if (HEX_RE.test(dev.color || '')) return dev.color
-      // Fall back to deducing it. Mode first: a 100 kb/s FSK device sits in the same
-      // 434 MHz band as the plain FSK receivers but gets its own colour.
+      // Fall back to deducing it, following devPortColor() in dashboard.js. Mode first:
+      // a 100 kb/s FSK device sits in the same 434 MHz band as the 25 kb/s receivers
+      // but gets its own colour.
       if (dev.mode === MODE_FSK_100) return COLOR_FSK_100
       const freq = parseFloat(dev.frequency)
       if (!isNaN(freq) && freq > 0) {
-        if (freq > 430 && freq < 436) return COLOR_FSK
-        if (freq > 140 && freq < 200) return COLOR_PPM
+        if (freq > 430 && freq < 436) return COLOR_FSK_25
+        if (freq === LOTEK_FREQS[0] - LOTEK_OFFSET) return COLOR_PPM_166
+        if (freq === LOTEK_FREQS[1] - LOTEK_OFFSET) return COLOR_PPM_150
+        if (freq === LOTEK_FREQS[2] - LOTEK_OFFSET) return COLOR_PPM_151
+        if (freq > 140 && freq < 200) return COLOR_PPM_XXX
         return COLOR_OTHER
       }
       const t = dev.type || ''
       if (t.startsWith('rtlsdr') || t.startsWith('airspy') || t === 'funcubeProPlus')
-        return COLOR_FSK
+        return COLOR_FSK_25
       if (t === 'funcubePro' || t === 'usbAudio')
-        return COLOR_PPM
+        return COLOR_PPM_166
       return COLOR_OTHER
     },
 
