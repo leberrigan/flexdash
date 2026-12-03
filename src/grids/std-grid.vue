@@ -4,7 +4,7 @@
 -->
 
 <template>
-  <div ref="outer" v-show="grid_visible">
+  <div ref="outer" v-show="grid_shown">
     <grid-bar kind="StdGrid" :title="grid.title" :has_widgets="grid.widgets.length>0"
               v-model:rolledup="rolledup" :can_rollup="grid_collapsible"
               @changeTitle="changeTitle" @delete="$emit('delete')">
@@ -30,7 +30,8 @@
     </grid-bar>
 
     <!-- Grid of widgets -->
-    <div v-if="!rolledup" v-bind:style="gridScale">
+    <div v-if="!rolledup" v-bind:style="gridScale"
+         :class="{ 'fd-hidden-preview': hidden_preview }">
       <div class="container g-grid-small pt-0 px-2 pb-2 u-tooltip-attach"
            v-bind:style="gridStyle" ref="grid">
         <component v-for="(w,ix) in widgets" :key="w" :widget_id="w" :is="editComponent[w]"
@@ -45,6 +46,10 @@
 </template>
 
 <style scoped>
+/* grid is hidden by its 'visible' binding but shown anyway for editing. Only the widget area
+   is dimmed, not the grid bar, so the visibility combobox itself stays legible. */
+.fd-hidden-preview { opacity: 0.6; }
+
 /* style to make grid happen */
 .g-grid-small {
   display: grid;
@@ -131,6 +136,14 @@ export default {
     },
 
     sd_keys() { return Object.keys(this.$store.sd).sort() },
+
+    // grid_shown applies the grid's visibility binding, except while edit mode is on: a grid
+    // hidden by its binding is shown anyway so it stays reachable for editing.
+    grid_shown() { return this.grid_visible || this.global.editMode },
+
+    // hidden_preview is true for a grid that is only on-screen because we're editing;
+    // its widgets are dimmed as a reminder that the grid is really hidden
+    hidden_preview() { return !this.grid_visible && this.global.editMode },
 
     // editComponent returns the component used to edit a widget: widget-edit or panel-edit
     editComponent() {

@@ -8,6 +8,7 @@
 
 <template>
   <v-card :color="color"
+          :class="{ 'fd-hidden-preview': hidden_preview }"
           :style="card_style"
           :elevation="no_border ? 0 : undefined"
           :outlined="no_border && canEdit">
@@ -20,8 +21,8 @@
       </v-btn>
     </div>
 
-    <!-- Normal content: not collapsed and server has not hidden this widget -->
-    <template v-else-if="bindings.visible !== false">
+    <!-- Normal content: not collapsed and not hidden (edit mode overrides hiding) -->
+    <template v-else-if="content_visible">
 
       <!-- Widget title & buttons shown when the child component does _not_ show the title -->
       <v-card-text v-if="!has_title && title"
@@ -101,12 +102,16 @@
       </v-dialog>
 
     </template>
-    <!-- When bindings.visible===false: empty card; widget-edit collapses the grid slot -->
+    <!-- When hidden by the visible binding (and not in edit mode): empty card;
+         widget-edit collapses the grid slot -->
 
   </v-card>
 </template>
 
 <style scoped>
+/* widget is hidden by its 'visible' binding but shown anyway for editing */
+.v-card.fd-hidden-preview { opacity: 0.6; }
+
 .v-card { height: 100%; width: 100%; overflow: hidden; }
 .v-card { display: flex; flex-direction: column; justify-content: flex-start; align-items: center }
 .v-card .full-page-btn {
@@ -203,10 +208,22 @@ export default {
     // child_props plus title prop, which may be "missing" due to being automatic
     child_props_plus() { return { title:{type:String}, ...this.child_props } },
 
+    // hidden_by_binding is true when the 'visible' binding evaluates falsy. While edit mode
+    // is on this is deliberately ignored (see content_visible) so that a widget hidden by its
+    // binding can still be selected and edited instead of vanishing as soon as it's set.
+    hidden_by_binding() { return this.bindings.visible === false },
+
+    // content_visible gates the widget content: hidden widgets are rendered anyway in edit mode
+    content_visible() { return !this.hidden_by_binding || this.global.editMode },
+
+    // hidden_preview is true for a widget that is only on-screen because we're editing;
+    // it gets rendered semi-transparent as a reminder that it is really hidden
+    hidden_preview() { return this.hidden_by_binding && this.global.editMode },
+
     // effective_hidden is true when the grid slot should be minimized:
-    // either the user collapsed the widget, or the server set visible=false
+    // either the user collapsed the widget, or it's hidden and we're not editing
     effective_hidden() {
-      return this.collapsed || this.bindings.visible === false
+      return this.collapsed || (this.hidden_by_binding && !this.global.editMode)
     },
 
     // widgets can be shown full-page if they have a "full-page" property

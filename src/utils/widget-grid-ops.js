@@ -19,21 +19,20 @@ export default {
   // Caution: does not deal with widget groups!
   cloneWidget(ix) {
     // start by adding a new widget of the same kind to the end of the grid
-    let widget_ix, widget_id
+    // note: old_w has to be declared out here, it is used after the if/else below
+    let old_w, widget_ix, widget_id
     const is_grid = this.id.startsWith('g') // vs. is panel
     if (is_grid) {
-        const old_w = this.$store.widgetByID(this.$store.widgetIDByIX(this.grid, ix))
+        old_w = this.$store.widgetByID(this.$store.widgetIDByIX(this.grid, ix))
         widget_ix = this.$store.addWidget(this.id, old_w.kind)
         widget_id = this.$store.widgetIDByIX(this.grid, widget_ix)
     } else {
-        const old_w = this.$store.widgetByID(this.$store.widgetIDByPanelIX(this.id, ix))
+        old_w = this.$store.widgetByID(this.$store.widgetIDByPanelIX(this.id, ix))
         widget_ix = this.$store.addPanelWidget(this.id, old_w.kind)
         widget_id = this.$store.widgetIDByPanelIX(this.id, widget_ix)
     }
-    // copy the properties over
-    const props = JSON.parse(JSON.stringify(old_w)) // clone and clean of observers
-    delete props.id
-    this.$store.updateWidget(widget_id, props)
+    // copy the properties over (rows, cols, static & dynamic bindings, output, ...)
+    this.cloneWidgetProps(old_w, widget_id)
     // move clone up to be just behind original
     if (widget_ix != ix+1) {
       let ww = is_grid ? [ ...this.grid.widgets ] : [ ...this.widgets ] // clone
@@ -46,6 +45,35 @@ export default {
       }
     }
     this.edit_ix = ix+1
+  },
+
+  // cloneWidgetProps copies a widget's config onto new_id, which must be a freshly added
+  // widget of the same kind. The id is not copied. If the widget is a panel its children are
+  // cloned recursively: copying the child id list verbatim would leave the two panels sharing
+  // the very same child widgets.
+  cloneWidgetProps(old_w, new_id) {
+    const props = JSON.parse(JSON.stringify(old_w)) // clone and clean of observers
+    delete props.id
+    const children = this.panelChildren(old_w)
+    if (children) props.static.widgets = [] // the clones get appended one by one below
+    this.$store.updateWidget(new_id, props)
+    for (const child_id of children || []) {
+      // skip disabled ('x...') and dangling children, same as the panel itself does
+      const child = this.$store.config.widgets[child_id]
+      if (!child || child.id != child_id) continue
+      const child_ix = this.$store.addPanelWidget(new_id, child.kind)
+      this.cloneWidgetProps(child, this.$store.widgetIDByPanelIX(new_id, child_ix))
+    }
+  },
+
+  // panelChildren returns a copy of a panel's list of child widget ids, or null if the widget
+  // is not a panel. A panel holds widget ids (strings) in static.widgets, whereas e.g.
+  // DynamicPanel holds widget descriptions (objects) there.
+  panelChildren(w) {
+    const ww = w.static && w.static.widgets
+    if (!Array.isArray(ww)) return null
+    if (!ww.every(id => typeof id === 'string')) return null
+    return [ ...ww ]
   },
 
   // if widget is in a group, return ix of first widget in group, else return ix unchanged

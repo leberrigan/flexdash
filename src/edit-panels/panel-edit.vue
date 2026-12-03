@@ -8,7 +8,7 @@
     
     <!-- v-overlay is used to display a floating v-card below the component for editing
          We control the activation and deactivation of the menu ourselves, though. -->
-    <v-overlay :model-value="edit_active"
+    <v-overlay ref="overlay" :model-value="edit_active"
                location-strategy="connected" location="bottom" origin="top" offset="4" absolute
                :scrim="false" @click:outside="endEdit">
       <template #activator="{ props }">
@@ -81,6 +81,7 @@ export default {
   props: {
     widget_id: { type: String, required: true }, // my widget ID
     edit_active: { type: Boolean, default: false }, // we're being edited
+    ix: { type: Number, default: 0 }, // index of panel in grid, watched to re-place edit panel
     //no_border: { type: Boolean, default: false }, // not used here...
   },
 
@@ -136,6 +137,11 @@ export default {
     edit_active(val) {
       if (val) this.sd_keys = Object.keys(this.$store.sd).sort()
     },
+
+    // moving a panel changes where its slot is but not its size, and Vuetify's connected
+    // location strategy only re-positions the overlay when the activator's *size* changes
+    // (it uses a ResizeObserver), so an open edit panel would stay behind at the old slot.
+    ix() { this.repositionPanel() },
   },
 
   methods: {
@@ -143,6 +149,15 @@ export default {
     endEdit() { this.$emit('edit', false) },
 
     handleCollapse(val) { this.collapsed = val },
+
+    // repositionPanel asks the overlay to re-measure its activator, see the ix watcher above
+    repositionPanel() {
+      if (!this.edit_active) return
+      this.$nextTick(() => {
+        const update = this.$refs.overlay && this.$refs.overlay.updateLocation
+        if (typeof update === 'function') update()
+      })
+    },
 
     handleTitleEdit(value) {
       this.$store.updateWidgetProp(this.widget_id, 'static', 'title', value)

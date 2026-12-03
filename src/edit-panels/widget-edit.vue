@@ -21,7 +21,7 @@
   <div class="widget-edit" :style="widgetStyle">
 
     <!-- v-overlay is used to display a floating v-card below the component for editing -->
-    <v-overlay :model-value="edit_active" width="90%" class="widget-edit"
+    <v-overlay ref="overlay" :model-value="edit_active" width="90%" class="widget-edit-overlay"
                location-strategy="connected" location="bottom" origin="top" offset="4"
                :scrim="false" @click:outside="endEdit">
 
@@ -102,8 +102,16 @@
 </template>
 
 <style scoped>
+/* NOTE: the v-overlay below must NOT share a class with this wrapper div. Vuetify copies both
+   the class and this component's scope-id onto the teleported .v-overlay root element, so a
+   scoped rule here matches there too (.widget-edit[data-v-xxx] even outranks .v-overlay).
+   Overriding the overlay root's 'position: fixed' with 'relative' used to put it in the
+   .v-application flow (.v-overlay-container is display:contents), which made the edit panel --
+   positioned with absolute top/left in viewport coordinates -- drift further away from its
+   widget on every re-open: the page is scroll-blocked with position:fixed/top:-scrollY while
+   the panel is open, so the root moved with the page under the panel's feet. */
 .widget-edit { max-width: 100%; position: relative; } /* rel: to position "ix" */
-.widget-edit .prop-columns {
+.widget-edit-overlay .prop-columns {
   width: 100%; columns: 340px; column-gap: 1.5em; column-rule: 1px solid #888;
 }
 .ix {
@@ -134,7 +142,8 @@ export default {
     edit_active: { type: Boolean, default: false }, // we're being edited
     editable: { type: Boolean, default: true }, // can we be edited? (just passed down to widget-wrap)
     no_border: { type: Boolean, default: false }, // true causes no "card" border, used by panel
-    ix: { type: Number, default: 0 }, // index of widget in grid/panel, only used for debug display
+    ix: { type: Number, default: 0 }, // index of widget in grid/panel, shown in edit mode and
+                                      // watched to re-place the edit panel after a move
   },
 
   emits: [ 'edit', 'move', 'teleport', 'delete', 'clone' ],
@@ -272,6 +281,11 @@ export default {
         this.sd_keys = Object.keys(this.$store.sd).sort()
       }
     },
+
+    // moving a widget changes where its slot is but not its size, and Vuetify's connected
+    // location strategy only re-positions the overlay when the activator's *size* changes
+    // (it uses a ResizeObserver), so an open edit panel would stay behind at the old slot.
+    ix() { this.repositionPanel() },
   },
 
   methods: {
@@ -301,6 +315,15 @@ export default {
     },
 
     handleCollapse(val) { this.collapsed = val },
+
+    // repositionPanel asks the overlay to re-measure its activator, see the ix watcher above
+    repositionPanel() {
+      if (!this.edit_active) return
+      this.$nextTick(() => {
+        const update = this.$refs.overlay && this.$refs.overlay.updateLocation
+        if (typeof update === 'function') update()
+      })
+    },
 
     // toggle edit handles the edit event from the child component which turns editing on/off,
     // this just gets propagated up to the grid where it round-trips into the edit_active property
